@@ -61,10 +61,9 @@
 ## Windows
 
 Windows support is new. The installer and the pane plugin build and pass their tests on Windows,
-but these parts are not yet done:
+and Claude Code on Windows runs the gate hooks: a `git commit` by Claude waits for the Diff review
+pane, as on macOS and Linux. These parts are not yet done:
 
-- It is not yet confirmed that Claude Code on Windows runs the gate hooks. If a `git commit` by
-  Claude goes through with no review, the hooks did not run.
 - Lint and the review prompt look for tools by their Unix names: a project's own ruff in
   `.venv/bin`, ESLint as `node_modules/.bin/eslint`, and delta as `~/.cargo/bin/delta`. On Windows
   terry finds ruff and delta only on `PATH`, and finds no ESLint, so JS and TS files are not linted.
