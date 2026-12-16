@@ -22,11 +22,10 @@ struct Repo {
 
 impl Repo {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "terry-tree-{}-{}",
-            std::process::id(),
-            REPO_COUNT.fetch_add(1, Ordering::SeqCst)
-        ));
+        Repo::at(unique_folder("terry-tree"))
+    }
+
+    fn at(path: PathBuf) -> Self {
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).expect("makes the repo folder");
         let repo = Repo { path };
@@ -88,6 +87,45 @@ impl Drop for Repo {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.path);
         let _ = fs::remove_dir_all(format!("{}-origin.git", self.path.display()));
+    }
+}
+
+/// A folder in the temp dir that no other test uses.
+fn unique_folder(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!(
+        "{name}-{}-{}",
+        std::process::id(),
+        REPO_COUNT.fetch_add(1, Ordering::SeqCst)
+    ))
+}
+
+/// A multi-repo workspace: a folder that is no repo, with repos `src/Alpha` and `src/Beta`.
+struct Workspace {
+    path: PathBuf,
+    alpha: Repo,
+    beta: Repo,
+}
+
+impl Workspace {
+    fn new() -> Self {
+        let path = fs::canonicalize(std::env::temp_dir())
+            .expect("resolves the temp dir")
+            .join(
+                unique_folder("terry-workspace")
+                    .file_name()
+                    .expect("has a name"),
+            );
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(path.join("src")).expect("makes the workspace");
+        let alpha = Repo::at(path.join("src/Alpha"));
+        let beta = Repo::at(path.join("src/Beta"));
+        Workspace { path, alpha, beta }
+    }
+}
+
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
     }
 }
 
@@ -326,6 +364,64 @@ fn should_return_new_file_patch_when_file_is_untracked() {
     let patch = terry::tree::file_diff(&repo.path, "notes.txt").expect("builds the patch");
     assert!(patch.contains("new file mode"));
     assert!(patch.contains("+fresh"));
+}
+
+#[test]
+fn should_list_each_repo_as_a_folder_when_the_folder_is_a_workspace_root() {
+    let workspace = Workspace::new();
+    workspace.alpha.write("src/lib.rs", "changed");
+    workspace.beta.write("notes.txt", "fresh");
+
+    let tree = build(&workspace.path).expect("builds the tree");
+
+    assert_eq!(tree["root"], workspace.path.display().to_string());
+    assert_eq!(tree["branch"], "several branches");
+    assert_eq!(tree["since"], "each repo's remote");
+    assert_eq!(
+        status_of(&tree, "src/Alpha/src/lib.rs").as_deref(),
+        Some("modified")
+    );
+    assert_eq!(
+        status_of(&tree, "src/Alpha/README.md").as_deref(),
+        Some("clean")
+    );
+    assert_eq!(
+        status_of(&tree, "src/Beta/notes.txt").as_deref(),
+        Some("untracked")
+    );
+}
+
+#[test]
+fn should_find_a_workspace_repo_whatever_its_folders_are_called() {
+    let workspace = Workspace::new();
+    let _gamma = Repo::at(workspace.path.join("packages/Gamma"));
+    let _too_deep = Repo::at(workspace.path.join("a/b/Delta"));
+
+    let tree = build(&workspace.path).expect("builds the tree");
+
+    assert_eq!(
+        status_of(&tree, "packages/Gamma/README.md").as_deref(),
+        Some("clean")
+    );
+    assert_eq!(status_of(&tree, "a/b/Delta/README.md"), None);
+}
+
+#[test]
+fn should_return_patch_from_the_owning_repo_when_the_folder_is_a_workspace_root() {
+    let workspace = Workspace::new();
+    workspace.beta.write("src/lib.rs", "changed");
+
+    let patch =
+        terry::tree::file_diff(&workspace.path, "src/Beta/src/lib.rs").expect("builds the patch");
+
+    assert!(patch.contains("-lib"));
+    assert!(patch.contains("+changed"));
+}
+
+#[test]
+fn should_return_an_error_when_no_workspace_repo_holds_the_file() {
+    let workspace = Workspace::new();
+    assert!(terry::tree::file_diff(&workspace.path, "src/Gamma/src/lib.rs").is_err());
 }
 
 #[test]

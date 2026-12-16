@@ -7,7 +7,8 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use serde_json::{Value, json};
@@ -19,6 +20,12 @@ const HEAD: &str = "HEAD";
 /// is a change against this.
 const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const NO_COMMITS_LABEL: &str = "no commits yet";
+/// The `branch` and `since` of a multi-repo tree, where each repo has its own.
+const MULTI_REPO_BRANCH_LABEL: &str = "several branches";
+const MULTI_REPO_BASE_LABEL: &str = "each repo's remote";
+/// How many folders down a multi-repo workspace keeps its repos: `<root>/<repo>` or
+/// `<root>/<folder>/<repo>`.
+const MAX_NESTED_REPO_DEPTH: usize = 2;
 
 /// How one file differs from the base.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,12 +195,50 @@ pub fn file_diff(dir: &Path, file: &str) -> Result<String, String> {
     if !stays_in_repo(file) {
         return Err(format!("'{file}' is not a path inside the repo"));
     }
-    let root = git::repo_root(dir)?;
+    let (root, file) = match git::repo_root(dir) {
+        Ok(root) => (root, file),
+        Err(error) => nested_repos(dir)
+            .into_iter()
+            .find_map(|(prefix, repo)| {
+                let rest = file.strip_prefix(&prefix)?.strip_prefix('/')?;
+                Some((repo, rest))
+            })
+            .ok_or(error)?,
+    };
     if list_untracked(&root)?.iter().any(|path| path == file) {
         return git::diff_new_file(&root, file);
     }
     let base = find_base(&root);
     git::diff(&root, &[&base.commit, "--", file])
+}
+
+/// The git repos below `dir`, at most `MAX_NESTED_REPO_DEPTH` folders down, each with its path
+/// from `dir`, sorted. A multi-repo workspace root is not a repo itself.
+fn nested_repos(dir: &Path) -> Vec<(String, PathBuf)> {
+    let mut repos = Vec::new();
+    collect_repos(dir, dir, MAX_NESTED_REPO_DEPTH, &mut repos);
+    repos.sort();
+    repos
+}
+
+/// Adds the repos in `folder` to `repos`, looking `depth` folders down, but not into a repo.
+fn collect_repos(root: &Path, folder: &Path, depth: usize, repos: &mut Vec<(String, PathBuf)>) {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if git::repo_root(&path).is_ok_and(|repo| repo == path) {
+            let name = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .display()
+                .to_string();
+            repos.push((name, path));
+        } else if depth > 1 {
+            collect_repos(root, &path, depth - 1, repos);
+        }
+    }
 }
 
 /// True for a relative path with no `..` part.
@@ -206,20 +251,78 @@ fn stays_in_repo(file: &str) -> bool {
 }
 
 /// The root folder, the branch, what the changes count from, and the file tree of the repo that
-/// holds `dir`, as JSON.
+/// holds `dir`, as JSON. A folder in no repo that holds repos gives the tree of them all.
 pub fn build(dir: &Path) -> Result<Value, String> {
+    match git::repo_root(dir) {
+        Ok(root) => build_single_repo(&root),
+        Err(error) => {
+            let repos = nested_repos(dir);
+            if repos.is_empty() {
+                return Err(error);
+            }
+            build_multi_repo(dir, &repos)
+        }
+    }
+}
+
+/// The files of one repo, with paths from its root, and how each differs from the repo's base.
+struct RepoFiles {
+    paths: Vec<String>,
+    statuses: BTreeMap<String, Status>,
+    landed: BTreeSet<String>,
+    branch: String,
+    since: String,
+}
+
+fn read_repo(root: &Path) -> Result<RepoFiles, String> {
     // Git prints some paths from the repo root, so every git call here runs at the root.
-    let root = git::repo_root(dir)?;
-    let base = find_base(&root);
-    let mut paths = list_files(&root)?;
-    let statuses = read_statuses(&root, &base)?;
-    let landed = read_landed(&root, &base)?;
+    let base = find_base(root);
+    let mut paths = list_files(root)?;
+    let statuses = read_statuses(root, &base)?;
+    let landed = read_landed(root, &base)?;
     add_deleted(&mut paths, &statuses);
+    Ok(RepoFiles {
+        paths,
+        statuses,
+        landed,
+        branch: git::current_branch(root),
+        since: base.label,
+    })
+}
+
+/// The tree of the repo at `root`.
+fn build_single_repo(root: &Path) -> Result<Value, String> {
+    let repo = read_repo(root)?;
+    let tree = build_tree(&repo.paths, &repo.statuses, &repo.landed);
+    Ok(json!({
+        "root": root.display().to_string(),
+        "branch": repo.branch,
+        "since": repo.since,
+        "tree": to_json(&tree),
+    }))
+}
+
+/// One tree of the `repos` in `root`, each a folder named by its path from `root`.
+fn build_multi_repo(root: &Path, repos: &[(String, PathBuf)]) -> Result<Value, String> {
+    let mut paths = Vec::new();
+    let mut statuses = BTreeMap::new();
+    let mut landed = BTreeSet::new();
+    for (name, path) in repos {
+        let repo = read_repo(path)?;
+        let in_root = |file: String| format!("{name}/{file}");
+        paths.extend(repo.paths.into_iter().map(in_root));
+        statuses.extend(
+            repo.statuses
+                .into_iter()
+                .map(|(file, status)| (in_root(file), status)),
+        );
+        landed.extend(repo.landed.into_iter().map(in_root));
+    }
     let tree = build_tree(&paths, &statuses, &landed);
     Ok(json!({
         "root": root.display().to_string(),
-        "branch": git::current_branch(&root),
-        "since": base.label,
+        "branch": MULTI_REPO_BRANCH_LABEL,
+        "since": MULTI_REPO_BASE_LABEL,
         "tree": to_json(&tree),
     }))
 }
