@@ -3,6 +3,7 @@ import type { ProcessRunResult } from 'claude-code'
 import type { TestBody } from 'claude-code/testing'
 
 import { DEFAULT_DISPLAY } from '../hooks/settings'
+import { testPath } from './engine-path'
 
 const HOME = '/home/tester'
 
@@ -126,8 +127,8 @@ async function startSession(
 ): Promise<ReturnType<typeof mock.clock>> {
   const clock = mock.clock(on)
   on('env.get', () => ({ value: HOME }))
-  on('fs.exists', (_, e) => ({ value: e.path in files }))
-  on('fs.read', (_, e) => ({ value: files[e.path] ?? '' }))
+  on('fs.exists', (_, e) => ({ value: testPath(e.path) in files }))
+  on('fs.read', (_, e) => ({ value: files[testPath(e.path)] ?? '' }))
   on('command.register', () => ({ value: { command: 'terry' } }))
   on('ui.open', (_, e) => (opened.push(`${e.id}:${e.columns ?? ''}`), { value: { isPlaced: true } }))
   on('ui.panes', () => ({ value: panes }))

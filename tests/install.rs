@@ -119,6 +119,7 @@ fn should_change_nothing_when_hooks_are_removed_and_there_are_no_terry_hooks() {
     assert_eq!(settings, original);
 }
 
+#[cfg(unix)]
 /// A throwaway folder with an executable `cargo/terry` and an empty `brew/bin`.
 struct LinkFixture {
     base: std::path::PathBuf,
@@ -126,6 +127,7 @@ struct LinkFixture {
     bin: std::path::PathBuf,
 }
 
+#[cfg(unix)]
 impl LinkFixture {
     fn new(name: &str) -> Self {
         let base = std::env::temp_dir().join(format!("terry-link-{name}-{}", std::process::id()));
@@ -144,6 +146,7 @@ impl LinkFixture {
     }
 }
 
+#[cfg(unix)]
 impl Drop for LinkFixture {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.base);
@@ -151,6 +154,7 @@ impl Drop for LinkFixture {
 }
 
 #[test]
+#[cfg(unix)]
 fn should_link_the_binary_into_an_empty_bin_folder() {
     let fixture = LinkFixture::new("empty");
 
@@ -168,6 +172,7 @@ fn should_link_the_binary_into_an_empty_bin_folder() {
 }
 
 #[test]
+#[cfg(unix)]
 fn should_leave_its_own_link_alone_when_run_again() {
     let fixture = LinkFixture::new("again");
     link_binary(&fixture.bin, &fixture.binary).expect("links");
@@ -178,6 +183,7 @@ fn should_leave_its_own_link_alone_when_run_again() {
 }
 
 #[test]
+#[cfg(unix)]
 fn should_replace_a_dangling_link() {
     let fixture = LinkFixture::new("dangling");
     std::os::unix::fs::symlink(fixture.base.join("gone"), fixture.link())
@@ -196,6 +202,7 @@ fn should_replace_a_dangling_link() {
 }
 
 #[test]
+#[cfg(unix)]
 fn should_not_touch_a_file_or_a_link_to_another_program() {
     let fixture = LinkFixture::new("other");
     let other = fixture.base.join("other-terry");
@@ -222,6 +229,7 @@ fn should_not_touch_a_file_or_a_link_to_another_program() {
 }
 
 #[test]
+#[cfg(unix)]
 fn should_remove_its_own_link_and_a_dangling_one() {
     let fixture = LinkFixture::new("unlink");
     link_binary(&fixture.bin, &fixture.binary).expect("links");

@@ -1,5 +1,9 @@
 //! `terry install`: sets terry up on this machine from this checkout. Safe to run again.
 //!
+//! It checks the OS first (`Os::current`, from the `cfg` flags of the build). The steps that
+//! differ by OS branch on that value; the code that builds on only one OS sits behind
+//! `#[cfg(unix)]` or `#[cfg(windows)]`.
+//!
 //! 1. Checks git (and the claude CLI, for the plugin).
 //! 2. Checks the lint tools and delta on `PATH`. For each missing one it shows the install
 //!    command for this system and asks; `--yes` installs without asking.
@@ -8,15 +12,17 @@
 //!    commit and `gh pr`. It removes terry's hooks from `~/.claude/settings.local.json`, where
 //!    older installs wrote them. A backup goes to `~/.claude/backups/` first. The file is written
 //!    back with its keys in A-Z order (serde_json keeps no key order).
-//! 5. Links `$(brew --prefix)/bin/terry` to the binary (in `~/.cargo/bin`, where `install.sh`
-//!    puts it), so a shell finds `terry` by name without a `PATH` change, checks that it does, and
-//!    removes the `~/.local/bin/terry` link that older installs made. The pane plugin does not
-//!    need this: it runs the binary the hooks name in settings.json.
+//! 5. On macOS and Linux, links `$(brew --prefix)/bin/terry` to the binary (in `~/.cargo/bin`,
+//!    where `install.sh` puts it), so a shell finds `terry` by name without a `PATH` change, and
+//!    removes the `~/.local/bin/terry` link that older installs made. On Windows it links
+//!    nothing: rustup puts `~/.cargo/bin` on the user's `PATH`. On every OS it checks that a
+//!    shell finds `terry`. The pane plugin does not need this: it runs the binary the hooks name
+//!    in settings.json.
 //! 6. Installs the terry pane plugin from `plugin/` (skip with `--no-plugin`).
 
 use std::env;
-use std::fs::{self, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::fs;
+use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
@@ -45,8 +51,46 @@ const SMOKE_TEST_CALL: &str =
     r#"{"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": "/"}"#;
 
 struct Options {
+    os: Os,
     assume_yes: bool,
     plugin: bool,
+}
+
+/// The OS terry installs on: the one this binary was built for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Os {
+    MacOs,
+    /// Linux, and any other Unix.
+    Linux,
+    Windows,
+}
+
+impl Os {
+    pub fn current() -> Os {
+        if cfg!(windows) {
+            Os::Windows
+        } else if cfg!(target_os = "macos") {
+            Os::MacOs
+        } else {
+            Os::Linux
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Os::MacOs => "macOS",
+            Os::Linux => "Linux",
+            Os::Windows => "Windows",
+        }
+    }
+
+    /// The file name of the program `name`: `name.exe` on Windows.
+    pub fn exe(self, name: &str) -> String {
+        match self {
+            Os::Windows => format!("{name}.exe"),
+            Os::MacOs | Os::Linux => name.to_owned(),
+        }
+    }
 }
 
 /// A tool terry uses, and the ways to install it, best first.
@@ -66,6 +110,7 @@ struct Installer {
 
 pub fn run(args: &[&str]) -> ExitCode {
     let mut options = Options {
+        os: Os::current(),
         assume_yes: false,
         plugin: true,
     };
@@ -101,7 +146,7 @@ pub fn run_uninstall(args: &[&str]) -> ExitCode {
             }
         }
     }
-    match uninstall(purge) {
+    match uninstall(Os::current(), purge) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("ERROR: {error}");
@@ -110,7 +155,7 @@ pub fn run_uninstall(args: &[&str]) -> ExitCode {
     }
 }
 
-fn uninstall(purge: bool) -> Result<(), String> {
+fn uninstall(os: Os, purge: bool) -> Result<(), String> {
     step("Removing terry's hooks from the Claude Code settings files");
     remove_hooks_from(&paths::claude_settings_path())?;
     remove_hooks_from(&paths::claude_settings_local_path())?;
@@ -121,15 +166,21 @@ fn uninstall(purge: bool) -> Result<(), String> {
     step("Removing the terry pane plugin");
     remove_plugin();
 
-    step("Removing the old ~/.local/bin/terry link");
-    if !remove_old_link()? {
-        println!("  ok: none found");
-    }
+    match os {
+        Os::MacOs | Os::Linux => {
+            step("Removing the old ~/.local/bin/terry link");
+            if !remove_old_link()? {
+                println!("  ok: none found");
+            }
 
-    step("Removing the Homebrew bin link");
-    match brew_bin_dir() {
-        None => println!("  ok: no Homebrew, so no link"),
-        Some(dir) => println!("  {}", unlink_binary(&dir, &current_binary()?)?),
+            step("Removing the Homebrew bin link");
+            match brew_bin_dir() {
+                None => println!("  ok: no Homebrew, so no link"),
+                Some(dir) => println!("  {}", unlink_binary(&dir, &current_binary()?)?),
+            }
+        }
+        // `terry install` makes no link on Windows.
+        Os::Windows => {}
     }
 
     if purge {
@@ -201,11 +252,17 @@ fn remove_delta_include(include: &Path) -> Result<(), String> {
 /// `claude`, or a plugin that is not installed. It says what happened.
 fn run_claude(args: &[&str]) {
     let shown = args.join(" ");
-    match Command::new("claude").args(args).status() {
+    match claude().args(args).status() {
         Ok(status) if status.success() => println!("  ok: claude {shown}"),
         Ok(_) => println!("  skipped: `claude {shown}` did not succeed (not installed?)"),
         Err(_) => println!("  skipped: the claude CLI is not on your PATH"),
     }
+}
+
+/// `claude`, by the path `PATH` finds. On Windows an npm install of it is `claude.cmd`, which
+/// `Command::new("claude")` does not find: it looks only for `claude.exe`.
+fn claude() -> Command {
+    Command::new(paths::find_on_path("claude").unwrap_or_else(|| PathBuf::from("claude")))
 }
 
 fn remove_plugin() {
@@ -235,6 +292,7 @@ fn install(options: &Options) -> Result<(), String> {
     let binary = current_binary()?;
 
     step("Checking prerequisites");
+    println!("  os: {}", options.os.name());
     require("git")?;
     if options.plugin {
         require("claude")?;
@@ -242,7 +300,7 @@ fn install(options: &Options) -> Result<(), String> {
     println!("  ok: git{}", if options.plugin { ", claude" } else { "" });
 
     step("Checking the lint tools and delta");
-    for tool in tools(&checkout) {
+    for tool in tools(&checkout, options.os) {
         ensure_tool(&tool, options.assume_yes);
     }
 
@@ -257,16 +315,22 @@ fn install(options: &Options) -> Result<(), String> {
     smoke_test(&binary)?;
 
     step("Making terry runnable by name in a shell");
-    remove_old_link()?;
-    link_into_brew(&binary);
-    check_on_path(&binary);
+    match options.os {
+        Os::MacOs | Os::Linux => {
+            remove_old_link()?;
+            link_into_brew(&binary);
+        }
+        // Nothing to link: rustup puts ~/.cargo/bin, where the binary is, on the user's PATH.
+        Os::Windows => {}
+    }
+    check_on_path(&binary, options.os);
 
     if options.plugin {
         step("Installing the terry pane plugin from this folder");
         // Claude Code keeps a cached copy of the plugin and may not refresh it on an install,
         // so a changed plugin/ could stay unloaded. Start from no copy.
         run_claude(&["plugin", "uninstall", "terry@terry", "--keep-data"]);
-        let status = Command::new("claude")
+        let status = claude()
             .args(["plugin", "install", "terry", "--marketplace"])
             .arg(&checkout)
             .status()
@@ -287,8 +351,21 @@ fn install(options: &Options) -> Result<(), String> {
 /// This binary, with links resolved.
 fn current_binary() -> Result<PathBuf, String> {
     env::current_exe()
-        .and_then(|exe| exe.canonicalize())
+        .and_then(|exe| canonical(&exe))
         .map_err(|error| format!("cannot find this terry binary: {error}"))
+}
+
+/// `path` with links resolved. On Windows, `canonicalize` puts `\\?\` in front of the path
+/// (`\\?\C:\Users\...`). Claude Code's settings, git and the shells do not need it, so a path
+/// with a drive letter loses it.
+fn canonical(path: &Path) -> std::io::Result<PathBuf> {
+    let path = path.canonicalize()?;
+    let plain = path
+        .to_str()
+        .and_then(|text| text.strip_prefix(r"\\?\"))
+        .filter(|rest| rest.as_bytes().get(1) == Some(&b':'))
+        .map(PathBuf::from);
+    Ok(plain.unwrap_or(path))
 }
 
 /// Where Homebrew links the programs it installs: `$(brew --prefix)/bin`, on `PATH` for anyone
@@ -369,13 +446,24 @@ pub fn link_binary(dir: &Path, binary: &Path) -> Result<String, String> {
             .map_err(|error| format!("cannot remove {}: {error}", link.display()))?,
         LinkState::Missing => {}
     }
-    std::os::unix::fs::symlink(binary, &link)
-        .map_err(|error| format!("cannot link {}: {error}", link.display()))?;
+    make_link(binary, &link).map_err(|error| format!("cannot link {}: {error}", link.display()))?;
     Ok(format!(
         "linked: {} -> {}",
         link.display(),
         binary.display()
     ))
+}
+
+#[cfg(unix)]
+fn make_link(binary: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(binary, link)
+}
+
+/// Windows makes a link only with admin rights or in developer mode. `terry install` makes none
+/// there, but `link_binary` still builds.
+#[cfg(windows)]
+fn make_link(binary: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::windows::fs::symlink_file(binary, link)
 }
 
 /// Removes `<dir>/terry` when it is a link to `binary`, or a dangling link. A file, or a link to
@@ -398,9 +486,9 @@ pub fn unlink_binary(dir: &Path, binary: &Path) -> Result<String, String> {
 
 /// Says whether `terry`, typed in a shell, runs `binary`. Only `terry exclude` and the other
 /// commands you type need that; the hooks and the pane run `binary` by its full path.
-fn check_on_path(binary: &Path) {
+fn check_on_path(binary: &Path, os: Os) {
     let found = paths::find_on_path("terry");
-    match found.as_deref().map(Path::canonicalize) {
+    match found.as_deref().map(canonical) {
         Some(Ok(path)) if path == binary => {
             println!("  ok: `terry` in a shell runs {}", binary.display())
         }
@@ -411,13 +499,22 @@ fn check_on_path(binary: &Path) {
         ),
         None => {
             let dir = binary.parent().unwrap_or(binary);
-            println!(
-                "  note: `terry` is not on your PATH. The hooks and the pane work without it; to type\n\
-                 \x20 `terry exclude` and the like in a shell, add this line to ~/.zshrc (zsh) or\n\
-                 \x20 ~/.bash_profile (bash), then open a new terminal:\n\
-                 \x20   export PATH=\"{}:$PATH\"",
-                dir.display()
-            );
+            match os {
+                Os::MacOs | Os::Linux => println!(
+                    "  note: `terry` is not on your PATH. The hooks and the pane work without it; to type\n\
+                     \x20 `terry exclude` and the like in a shell, add this line to ~/.zshrc (zsh) or\n\
+                     \x20 ~/.bash_profile (bash), then open a new terminal:\n\
+                     \x20   export PATH=\"{}:$PATH\"",
+                    dir.display()
+                ),
+                Os::Windows => println!(
+                    "  note: `terry` is not on your PATH. The hooks and the pane work without it; to type\n\
+                     \x20 `terry exclude` and the like in a shell, run this in PowerShell, then open a new\n\
+                     \x20 terminal:\n\
+                     \x20   [Environment]::SetEnvironmentVariable('Path', '{};' + [Environment]::GetEnvironmentVariable('Path', 'User'), 'User')",
+                    dir.display()
+                ),
+            }
         }
     }
 }
@@ -451,64 +548,120 @@ fn require(program: &str) -> Result<(), String> {
         .ok_or_else(|| format!("{program} is not installed"))
 }
 
-fn tools(checkout: &Path) -> Vec<Tool> {
-    let cargo_delta = paths::home_dir().join(".cargo").join("bin").join("delta");
+/// The tools terry checks for, with the ways to install each on `os`. Each command runs in the
+/// shell of `os` (see `shell`).
+fn tools(checkout: &Path, os: Os) -> Vec<Tool> {
+    let cargo_delta = paths::home_dir()
+        .join(".cargo")
+        .join("bin")
+        .join(os.exe("delta"));
     let eslint_dir = checkout.join("lint");
     let installer = |needs: &'static str, command: &str| Installer {
         needs,
         command: command.to_owned(),
+    };
+    let (delta, ruff, shellcheck, eslint_bin, npm_ci) = match os {
+        Os::MacOs | Os::Linux => (
+            vec![
+                installer("brew", "brew install git-delta"),
+                installer("cargo", "cargo install --locked git-delta"),
+            ],
+            vec![
+                installer("brew", "brew install ruff"),
+                installer("uv", "uv tool install ruff"),
+                installer("pipx", "pipx install ruff"),
+                installer("curl", "curl -LsSf https://astral.sh/ruff/install.sh | sh"),
+            ],
+            vec![
+                installer("brew", "brew install shellcheck"),
+                installer("apt-get", "sudo apt-get install -y shellcheck"),
+                installer("dnf", "sudo dnf install -y ShellCheck"),
+                installer("pacman", "sudo pacman -S --noconfirm shellcheck"),
+            ],
+            "eslint",
+            format!(
+                "cd {} && npm ci --no-audit --no-fund",
+                shell_quote(&eslint_dir.display().to_string())
+            ),
+        ),
+        Os::Windows => (
+            vec![
+                installer("winget", "winget install --exact --id dandavison.delta"),
+                installer("scoop", "scoop install delta"),
+                installer("cargo", "cargo install --locked git-delta"),
+            ],
+            vec![
+                installer("uv", "uv tool install ruff"),
+                installer("pipx", "pipx install ruff"),
+                installer(
+                    "powershell",
+                    "powershell -ExecutionPolicy ByPass -c \"irm https://astral.sh/ruff/install.ps1 | iex\"",
+                ),
+            ],
+            vec![
+                installer("winget", "winget install --exact --id koalaman.shellcheck"),
+                installer("scoop", "scoop install shellcheck"),
+                installer("choco", "choco install -y shellcheck"),
+            ],
+            // npm puts a `.cmd` shim beside the shell script it makes for Unix.
+            "eslint.cmd",
+            // A Windows path holds no `"`, so plain double quotes are safe in cmd.
+            format!(
+                "cd /d \"{}\" && npm ci --no-audit --no-fund",
+                eslint_dir.display()
+            ),
+        ),
     };
     vec![
         Tool {
             name: "delta",
             purpose: "diff colours for git and the review prompt",
             installed: paths::find_on_path("delta").is_some() || paths::is_executable(&cargo_delta),
-            installers: vec![
-                installer("brew", "brew install git-delta"),
-                installer("cargo", "cargo install --locked git-delta"),
-            ],
+            installers: delta,
             manual: "https://dandavison.github.io/delta/installation.html",
         },
         Tool {
             name: "ruff",
             purpose: "Python lint and format check",
             installed: paths::find_on_path("ruff").is_some(),
-            installers: vec![
-                installer("brew", "brew install ruff"),
-                installer("uv", "uv tool install ruff"),
-                installer("pipx", "pipx install ruff"),
-                installer("curl", "curl -LsSf https://astral.sh/ruff/install.sh | sh"),
-            ],
+            installers: ruff,
             manual: "https://docs.astral.sh/ruff/installation/",
         },
         Tool {
             name: "shellcheck",
             purpose: "shell script lint",
             installed: paths::find_on_path("shellcheck").is_some(),
-            installers: vec![
-                installer("brew", "brew install shellcheck"),
-                installer("apt-get", "sudo apt-get install -y shellcheck"),
-                installer("dnf", "sudo dnf install -y ShellCheck"),
-                installer("pacman", "sudo pacman -S --noconfirm shellcheck"),
-            ],
+            installers: shellcheck,
             manual: "https://github.com/koalaman/shellcheck#installing",
         },
         Tool {
             name: "eslint fallback",
             purpose: "JS/TS lint for repos with no ESLint of their own",
             installed: paths::is_executable(
-                &eslint_dir.join("node_modules").join(".bin").join("eslint"),
+                &eslint_dir.join("node_modules").join(".bin").join(eslint_bin),
             ),
-            installers: vec![installer(
-                "npm",
-                &format!(
-                    "cd {} && npm ci --no-audit --no-fund",
-                    shell_quote(&eslint_dir.display().to_string())
-                ),
-            )],
+            installers: vec![installer("npm", &npm_ci)],
             manual: "install Node.js and npm, then run this again",
         },
     ]
+}
+
+/// A command that runs `line` in the shell of this OS: `sh -c` on macOS and Linux.
+#[cfg(unix)]
+fn shell(line: &str) -> Command {
+    let mut command = Command::new("sh");
+    command.args(["-c", line]);
+    command
+}
+
+/// `cmd /C` on Windows. The line goes to cmd as it is (`raw_arg`): cmd does not read the `\"`
+/// that `arg` would put before each quote in it.
+#[cfg(windows)]
+fn shell(line: &str) -> Command {
+    use std::os::windows::process::CommandExt;
+    let mut command = Command::new("cmd");
+    command.arg("/C").raw_arg(line);
+    command
 }
 
 fn ensure_tool(tool: &Tool, assume_yes: bool) {
@@ -538,7 +691,7 @@ fn ensure_tool(tool: &Tool, assume_yes: bool) {
         );
         return;
     }
-    match Command::new("sh").args(["-c", &installer.command]).status() {
+    match shell(&installer.command).status() {
         Ok(status) if status.success() => println!("  installed: {}", tool.name),
         Ok(status) => println!(
             "  FAILED: {} ({status}). Try it by hand: {}",
@@ -558,22 +711,54 @@ fn confirm(question: &str, assume_yes: bool) -> bool {
         println!("{question} yes (--yes)");
         return true;
     }
-    let Ok(terminal) = OpenOptions::new().read(true).write(true).open("/dev/tty") else {
-        println!("{question} no (no terminal to ask)");
-        return false;
-    };
+    match ask(question) {
+        None => {
+            println!("{question} no (no terminal to ask)");
+            false
+        }
+        Some(Err(_)) => false,
+        Some(Ok(answer)) => {
+            answer.trim().eq_ignore_ascii_case("y") || answer.trim().eq_ignore_ascii_case("yes")
+        }
+    }
+}
+
+/// Puts `question` on the terminal and reads a line. None when there is no terminal: here, no
+/// `/dev/tty`, which a process with no controlling terminal cannot open.
+#[cfg(unix)]
+fn ask(question: &str) -> Option<std::io::Result<String>> {
+    let terminal = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/tty")
+        .ok()?;
     let mut writer = &terminal;
-    if write!(writer, "{question} [y/N] ")
-        .and_then(|()| writer.flush())
-        .is_err()
-    {
-        return false;
-    }
     let mut answer = String::new();
-    if BufReader::new(&terminal).read_line(&mut answer).is_err() {
-        return false;
+    Some(
+        write!(writer, "{question} [y/N] ")
+            .and_then(|()| writer.flush())
+            .and_then(|()| std::io::BufReader::new(&terminal).read_line(&mut answer))
+            .map(|_| answer),
+    )
+}
+
+/// On Windows, the terminal is stdin when stdin is a console. `CONIN$` is not used: a process
+/// Claude Code starts shares Claude Code's console, so reading it would take the user's keys.
+#[cfg(windows)]
+fn ask(question: &str) -> Option<std::io::Result<String>> {
+    use std::io::IsTerminal;
+    let stdin = std::io::stdin();
+    if !stdin.is_terminal() {
+        return None;
     }
-    answer.trim().eq_ignore_ascii_case("y") || answer.trim().eq_ignore_ascii_case("yes")
+    let mut stdout = std::io::stdout();
+    let mut answer = String::new();
+    Some(
+        write!(stdout, "{question} [y/N] ")
+            .and_then(|()| stdout.flush())
+            .and_then(|()| stdin.lock().read_line(&mut answer))
+            .map(|_| answer),
+    )
 }
 
 fn add_delta_include(include: &Path) -> Result<(), String> {
@@ -646,8 +831,16 @@ fn back_up(settings: &Path) -> Result<Option<PathBuf>, String> {
     Ok(Some(backup))
 }
 
+/// The command a hook runs: the binary's path, quoted for a POSIX shell, and the gate. On Windows
+/// the path is written with `/`: `C:/Users/me/.cargo/bin/terry.exe` runs the same in Git Bash
+/// (where `\` is an escape), cmd and PowerShell, and needs no quotes without a space.
 pub fn hook_command(binary: &Path, gate: &str) -> String {
-    format!("{} gate {gate}", shell_quote(&binary.display().to_string()))
+    let path = binary.display().to_string();
+    let path = match Os::current() {
+        Os::Windows => path.replace('\\', "/"),
+        Os::MacOs | Os::Linux => path,
+    };
+    format!("{} gate {gate}", shell_quote(&path))
 }
 
 /// True for a PreToolUse entry that runs terry: this binary's gates, or the Python scripts.

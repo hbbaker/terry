@@ -58,6 +58,18 @@
   comes first. When `git commit` appears in a place terry cannot read (for example `find -exec`),
   the review shows an "unparsed command" and no diff.
 
+## Windows
+
+Windows support is new. The installer and the pane plugin build and pass their tests on Windows,
+and Claude Code on Windows runs the gate hooks: a `git commit` by Claude waits for the Diff review
+pane, as on macOS and Linux. These parts are not yet done:
+
+- Lint and the review prompt look for tools by their Unix names: a project's own ruff in
+  `.venv/bin`, ESLint as `node_modules/.bin/eslint`, and delta as `~/.cargo/bin/delta`. On Windows
+  terry finds ruff and delta only on `PATH`, and finds no ESLint, so JS and TS files are not linted.
+- The gate tests (`tests/gate.rs`) use Unix links, so `cargo test` does not build on Windows. CI
+  runs on Linux only.
+
 ## Lint and upload
 
 - Lint reads the working copy. When that differs from what the commit holds, the prompt says so.

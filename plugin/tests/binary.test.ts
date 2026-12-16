@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { binaryFromSettings, unquote } from '../hooks/binary'
+import { binaryFromSettings, homeDir, unquote } from '../hooks/binary'
 
 /** The settings `terry install` writes: `configure` in src/install.rs, with `bash` and `edit` hooks. */
 function settingsWith(binary: string): string {
@@ -37,9 +37,28 @@ test('should return null when the settings are not JSON or not the expected shap
   expect(binaryFromSettings(JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ command: 5 }] }] } }))).toBeNull()
 })
 
+test('should read a Windows binary, which hook_command writes with a drive letter and /', () => {
+  expect(binaryFromSettings(settingsWith('C:/Users/a/.cargo/bin/terry.exe'))).toBe('C:/Users/a/.cargo/bin/terry.exe')
+  expect(binaryFromSettings(settingsWith("'C:/Users/a b/.cargo/bin/terry.exe'"))).toBe('C:/Users/a b/.cargo/bin/terry.exe')
+})
+
 test('should take only an absolute path', () => {
   expect(binaryFromSettings(settingsWith('terry'))).toBeNull()
   expect(binaryFromSettings(settingsWith('target/release/terry'))).toBeNull()
+  expect(binaryFromSettings(settingsWith('terry.exe'))).toBeNull()
+  expect(binaryFromSettings(settingsWith('C:terry.exe'))).toBeNull()
+})
+
+test('should take only a binary named terry', () => {
+  expect(binaryFromSettings(settingsWith('/usr/local/bin/terrys'))).toBeNull()
+  expect(binaryFromSettings(settingsWith('C:/bin/terry.cmd'))).toBeNull()
+})
+
+test('should find home in USERPROFILE, then HOME, as the gate does', () => {
+  expect(homeDir(undefined, '/Users/a')).toBe('/Users/a')
+  expect(homeDir('C:\\Users\\a', '/c/Users/a')).toBe('C:\\Users\\a')
+  expect(homeDir('', '/home/a')).toBe('/home/a')
+  expect(homeDir(undefined, undefined)).toBeNull()
 })
 
 test('should refuse text that shell_quote could not have written', () => {

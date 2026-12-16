@@ -2,6 +2,8 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { RenderSurface } from 'claude-code'
 import type { TestBody } from 'claude-code/testing'
 
+import { testPath } from './engine-path'
+
 const HOME = '/home/tester'
 const PATCH_PATH = `${HOME}/.claude/diffs/work-main-commit-1.patch`
 const PATCH = [
@@ -65,8 +67,8 @@ test('should open the pane with the full diff once the gate asks about a commit'
   const closed: string[] = []
   let answerPrompt = () => {}
   on('env.get', () => ({ value: HOME }))
-  on('fs.exists', (_, e) => ({ value: e.path in files }))
-  on('fs.read', (_, e) => ({ value: files[e.path] ?? '' }))
+  on('fs.exists', (_, e) => ({ value: testPath(e.path) in files }))
+  on('fs.read', (_, e) => ({ value: files[testPath(e.path)] ?? '' }))
   on('ui.open', (_, e) => (opened.push(e.id), { value: { isPlaced: true } }))
   on('ui.close', (_, e) => (closed.push(e.id), { value: undefined }))
   on('tool.call', async () => {
@@ -109,9 +111,9 @@ async function reviewInPane(
   const submitted: string[] = []
   const filled: string[] = []
   on('env.get', () => ({ value: HOME }))
-  on('fs.exists', (_, e) => ({ value: e.path in files }))
-  on('fs.read', (_, e) => ({ value: files[e.path] ?? '' }))
-  on('fs.write', (_, e) => ((files[e.path] = e.text), { value: undefined }))
+  on('fs.exists', (_, e) => ({ value: testPath(e.path) in files }))
+  on('fs.read', (_, e) => ({ value: files[testPath(e.path)] ?? '' }))
+  on('fs.write', (_, e) => ((files[testPath(e.path)] = e.text), { value: undefined }))
   const opened: string[] = []
   let answerPrompt = () => {}
   on('ui.open', (_, e) => {
@@ -260,8 +262,8 @@ test('should not open the pane when the gate reviews the call in the permission 
   const opened: string[] = []
   let answerPrompt = () => {}
   on('env.get', () => ({ value: HOME }))
-  on('fs.exists', (_, e) => ({ value: e.path in files }))
-  on('fs.read', (_, e) => ({ value: files[e.path] ?? '' }))
+  on('fs.exists', (_, e) => ({ value: testPath(e.path) in files }))
+  on('fs.read', (_, e) => ({ value: files[testPath(e.path)] ?? '' }))
   on('ui.open', (_, e) => (opened.push(e.id), { value: { isPlaced: true } }))
   on('tool.call', async () => {
     files[MANIFEST_PATH] = JSON.stringify({ ...MANIFEST, stage: 'prompt_only' })

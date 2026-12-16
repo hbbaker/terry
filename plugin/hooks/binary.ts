@@ -55,7 +55,28 @@ export function binaryFromSettings(text: string): string | null {
   for (const command of hookCommands(settings)) {
     if (!command.endsWith(BASH_GATE_SUFFIX)) continue
     const path = unquote(command.slice(0, -BASH_GATE_SUFFIX.length))
-    if (path !== null && path.startsWith('/') && /(^|\/)terry$/.test(path)) return path
+    if (path !== null && isAbsolute(path) && TERRY_FILE.test(path)) return path
   }
   return null
+}
+
+// The binary's file: `terry`, or `terry.exe` on Windows.
+const TERRY_FILE = /(^|\/)terry(\.exe)?$/
+
+/**
+ * An absolute path as `hook_command` writes it: `/...`, or on Windows a drive letter and `/`
+ * (`C:/Users/...`), since it writes `\` as `/` there.
+ */
+function isAbsolute(path: string): boolean {
+  return path.startsWith('/') || /^[A-Za-z]:\//.test(path)
+}
+
+/**
+ * The home folder, where Claude Code keeps `.claude` and terry its diffs: `USERPROFILE` (set only
+ * on Windows), else `HOME`. The same order as `home_dir` in src/paths.rs, so the pane reads the
+ * folder the gate writes; Git Bash sets a `HOME` of its own. Null when neither is set. It takes
+ * the values, not a getter: the engine wants `$.env.get` called with a literal name.
+ */
+export function homeDir(userProfile: string | null | undefined, home: string | null | undefined): string | null {
+  return userProfile || home || null
 }

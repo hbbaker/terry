@@ -2,6 +2,8 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { ProcessRunResult } from 'claude-code'
 import type { TestBody } from 'claude-code/testing'
 
+import { testPath } from './engine-path'
+
 const HOME = '/home/tester'
 const TREE_PANE = 'terry-tree'
 const REVIEW_KEY = 'b'.repeat(64)
@@ -122,8 +124,8 @@ test('should keep the band when terry branches fails', async ($, on) => {
 test('should show the branch chain under the held command when terry waits for a review', async ($, on) => {
   const files: Record<string, string> = {}
   on('env.get', () => ({ value: HOME }))
-  on('fs.exists', (_, e) => ({ value: e.path in files }))
-  on('fs.read', (_, e) => ({ value: files[e.path] ?? '' }))
+  on('fs.exists', (_, e) => ({ value: testPath(e.path) in files }))
+  on('fs.read', (_, e) => ({ value: files[testPath(e.path)] ?? '' }))
   on('tool.call', () => {
     files[MANIFEST_PATH] = JSON.stringify(PANE_MANIFEST)
     return { result: {} }
@@ -180,8 +182,8 @@ test('should hide the band when the folder is excluded during the session', asyn
 test('should show the held command when terry waits for a review in the pane', async ($, on) => {
   const files: Record<string, string> = {}
   on('env.get', () => ({ value: HOME }))
-  on('fs.exists', (_, e) => ({ value: e.path in files }))
-  on('fs.read', (_, e) => ({ value: files[e.path] ?? '' }))
+  on('fs.exists', (_, e) => ({ value: testPath(e.path) in files }))
+  on('fs.read', (_, e) => ({ value: files[testPath(e.path)] ?? '' }))
   on('tool.call', () => {
     files[MANIFEST_PATH] = JSON.stringify(PANE_MANIFEST)
     return { result: {} }
