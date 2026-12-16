@@ -7,7 +7,7 @@ import { fitFiles, splitPatch } from './patch'
 import { buildRows, lastColumn, toBlocks } from './rows'
 import type { Row } from './rows'
 import { lastOffset, nextColumn, nextOffset } from './scroll'
-import { FALLBACK_BINARY, binaryFromSettings } from './binary'
+import { FALLBACK_BINARY, binaryFromSettings, homeDir } from './binary'
 import { DEFAULT_DISPLAY, branchColor, parseDisplay } from './settings'
 import {
   TOP_BAR_ART_GAP,
@@ -117,7 +117,7 @@ const uploadSource = atom({ plugin: 'terry', key: 'uploadSource' } as const, nul
 const uploadNote = atom({ plugin: 'terry', key: 'uploadNote' } as const, null)
 
 async function diffsDir($: EngineInterface): Promise<string | null> {
-  const home = await $.env.get('HOME')
+  const home = homeDir(await $.env.get('USERPROFILE'), await $.env.get('HOME'))
   return home ? `${home}/.claude/diffs` : null
 }
 
@@ -464,7 +464,7 @@ async function whileEditing<T>($: EngineInterface, filePath: string, run: () => 
  */
 async function readBinary($: EngineInterface): Promise<string> {
   try {
-    const home = await $.env.get('HOME')
+    const home = homeDir(await $.env.get('USERPROFILE'), await $.env.get('HOME'))
     if (!home) return FALLBACK_BINARY
     const settingsPath = `${home}/.claude/settings.json`
     if (!(await $.fs.exists(settingsPath))) return FALLBACK_BINARY

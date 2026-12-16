@@ -115,11 +115,27 @@ export function flattenRows(
   })
 }
 
-/** `filePath` relative to the repo `root`; null for a path outside the repo. */
+/**
+ * `filePath` relative to the repo `root`, with `/` between folders as the tree's rows have it;
+ * null for a path outside the repo.
+ *
+ * On Windows the two are spelled apart: `terry tree` gives the root as git does
+ * (`D:/work/app`), and Claude's Edit and Write give the file with `\` (`D:\work\app\a.rs`), in
+ * any case, since Windows paths ignore case. So a root with a drive letter flags Windows, and
+ * there the match takes `\` as `/` and ignores case. Elsewhere it is exact.
+ */
 export function repoPath(root: string, filePath: string): string | null {
-  const prefix = root.endsWith('/') ? root : `${root}/`
-  return filePath.startsWith(prefix) ? filePath.slice(prefix.length) : null
+  const isWindows = WINDOWS_DRIVE.test(root)
+  const spell = (path: string) => (isWindows ? path.replace(/\\/g, '/') : path)
+  const fold = (path: string) => (isWindows ? path.toLowerCase() : path)
+  const rootPath = spell(root)
+  const prefix = rootPath.endsWith('/') ? rootPath : `${rootPath}/`
+  const file = spell(filePath)
+  return fold(file).startsWith(fold(prefix)) ? file.slice(prefix.length) : null
 }
+
+// A Windows path from its drive: `D:/` or `D:\`.
+const WINDOWS_DRIVE = /^[A-Za-z]:[\\/]/
 
 /**
  * A folder shows whether it is open, and, closed, how many changed files it hides.

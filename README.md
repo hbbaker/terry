@@ -46,22 +46,35 @@ An approval works once for one exact diff. It expires after 30 minutes. See
 You need git, Rust (cargo), and the `claude` CLI. For linting, you also need ruff, shellcheck, and
 Node with npm. The installer checks each tool and offers to install what is missing.
 
+On macOS and Linux:
+
 ```sh
 git clone https://github.com/hbbaker/terry.git ~/Projects/terry
 cd ~/Projects/terry
 ./install.sh
 ```
 
+On Windows, in PowerShell:
+
+```powershell
+git clone https://github.com/hbbaker/terry.git $HOME\Projects\terry
+cd $HOME\Projects\terry
+.\install.ps1
+```
+
+If Windows refuses to run the script, run
+`powershell -ExecutionPolicy Bypass -File .\install.ps1`. Windows support is new; see
+[limits](docs/limits.md#windows).
+
 Then start a new Claude Code session, or run `/reload-plugins` in an open one.
 
-The installer puts the `terry` binary in `~/.cargo/bin` (and links it into `$(brew --prefix)/bin`
-if you use Homebrew), adds two hooks to
-`~/.claude/settings.json`, and installs the pane plugin. It makes a backup before it edits any
-file. Run `./install.sh` again after a `git pull`. For the full list of changes, see
-[install details](docs/install-details.md).
+The installer puts the `terry` binary in `~/.cargo/bin` (and on macOS and Linux links it into
+`$(brew --prefix)/bin` if you use Homebrew), adds two hooks to `~/.claude/settings.json`, and
+installs the pane plugin. It makes a backup before it edits any file. Run the installer again
+after a `git pull`. For the full list of changes, see [install details](docs/install-details.md).
 
-To remove terry, run `./uninstall.sh`. Add `--purge` to also remove the exclude list and the saved
-diffs.
+To remove terry, run `./uninstall.sh` (`.\uninstall.ps1` on Windows). Add `--purge` to also
+remove the exclude list and the saved diffs.
 
 ## Usage
 

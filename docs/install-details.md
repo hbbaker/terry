@@ -2,20 +2,25 @@
 
 ## What the installer changes
 
-`install.sh` installs the binary with `cargo install` and runs `terry install`. It changes only
+`install.sh` (macOS and Linux) and `install.ps1` (Windows) install the binary with
+`cargo install` and run `terry install`. `terry install` checks the OS first, and changes only
 these things outside the checkout:
 
 | What | Change |
 | --- | --- |
-| Missing lint tools and delta | Installs each one only after you say yes (brew, uv, pipx, apt and so on, whichever this machine has). `--yes` installs all of them without a question. |
+| Missing lint tools and delta | Installs each one only after you say yes, with whichever installer this machine has: brew, uv, pipx, apt, dnf or pacman on macOS and Linux; winget, scoop, choco, uv or pipx on Windows. `--yes` installs all of them without a question. |
 | `~/.gitconfig` | Adds `include.path` for `git/delta.gitconfig`. |
 | `~/.claude/settings.json` | Adds two `PreToolUse` hooks that run the terry binary, and `ask` rules for commit and `gh pr`. A backup goes to `~/.claude/backups/` first. terry writes the file back with its keys in A–Z order. |
 | `~/.claude/settings.local.json` | Removes the terry hooks, if an older install wrote them there (they run a build folder path, run the gate a second time, and break at `cargo clean`). A backup goes to `~/.claude/backups/` first. Nothing else in the file changes. |
-| `~/.cargo/bin/terry` | The binary, put there by `cargo install`. |
-| `$(brew --prefix)/bin/terry` | A link to the binary, so `terry` works in a shell. Only with Homebrew, and only when nothing else is there. |
+| `~/.cargo/bin/terry` | The binary, put there by `cargo install` (`terry.exe` on Windows). |
+| `$(brew --prefix)/bin/terry` | A link to the binary, so `terry` works in a shell. Only on macOS and Linux, only with Homebrew, and only when nothing else is there. |
 | Claude Code plugins | Installs the `terry` pane plugin from `plugin/`. It removes the installed copy first, so Claude Code does not keep a stale cached copy. |
 
-Run `./install.sh` again after a `git pull`. Use `./install.sh --no-plugin` to skip the pane.
+Run the installer again after a `git pull`. Use `--no-plugin` (`./install.sh --no-plugin` or
+`.\install.ps1 --no-plugin`) to skip the pane.
+
+On Windows, `~` is your user folder (`USERPROFILE`, such as `C:\Users\you`): the settings are in
+`C:\Users\you\.claude\settings.json`, and the binary is `C:\Users\you\.cargo\bin\terry.exe`.
 
 ## Where terry installs, and why
 
@@ -37,6 +42,13 @@ Older versions linked the binary into `~/.local/bin`. That folder is not on `PAT
 macOS, so the pane could not run `terry` and wrongly said "terry is off in this folder". If the
 pane says it cannot run `terry status`, run `./install.sh` again.
 
+On Windows the installer makes no link. rustup puts `~\.cargo\bin` on your user `PATH`, so `terry`
+works in a new terminal. When it does not, the last step of the installer gives a PowerShell line
+that adds the folder to your user `PATH`.
+
+The hooks name the binary with `/` on Windows (`C:/Users/you/.cargo/bin/terry.exe gate bash`). That
+spelling runs the same in Git Bash, cmd and PowerShell, and the pane reads it from there.
+
 ## Uninstall
 
 ```sh
@@ -44,14 +56,16 @@ pane says it cannot run `terry status`, run `./install.sh` again.
 ./uninstall.sh --purge    # also remove the exclude list and the saved diffs
 ```
 
+On Windows, run `.\uninstall.ps1` or `.\uninstall.ps1 --purge` in PowerShell.
+
 The script reverses the install:
 
 - It takes the terry hooks out of `~/.claude/settings.json` and `~/.claude/settings.local.json`.
   A backup of each goes to `~/.claude/backups/` first. Your other settings stay.
 - It removes the delta `include.path` from `~/.gitconfig`.
-- It removes the `$(brew --prefix)/bin/terry` link (only when it points at terry, or at nothing).
+- On macOS and Linux, it removes the `$(brew --prefix)/bin/terry` link (only when it points at
+  terry, or at nothing), and the `~/.local/bin/terry` link that older installs made.
 - It uninstalls the pane plugin and removes the binary.
-- It removes the `~/.local/bin/terry` link that older installs made.
 
 It keeps the lint tools and delta (you chose to install them), this checkout, and the `ask` rules
 for `git commit` and `gh pr` in `settings.json`. You may have had those rules before terry, so

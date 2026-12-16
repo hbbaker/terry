@@ -79,6 +79,25 @@ test('should return null when the file is outside the repo', () => {
   expect(repoPath('/work/app', '/tmp/a.rs')).toBeNull()
 })
 
+test('should match a Windows file Claude names with \\ against the root git names with /', () => {
+  expect(repoPath('D:/work/app', 'D:\\work\\app\\src\\main.rs')).toBe('src/main.rs')
+  expect(repoPath('D:/work/app', 'D:/work/app/src/main.rs')).toBe('src/main.rs')
+})
+
+test('should ignore case in a Windows path, as Windows does', () => {
+  expect(repoPath('D:/Work/App', 'd:\\work\\app\\src\\main.rs')).toBe('src/main.rs')
+})
+
+test('should return null when a Windows file is outside the repo', () => {
+  expect(repoPath('D:/work/app', 'D:\\work\\application\\a.rs')).toBeNull()
+  expect(repoPath('D:/work/app', 'C:\\work\\app\\a.rs')).toBeNull()
+})
+
+test('should keep case and \\ exact when the root is not a Windows path', () => {
+  expect(repoPath('/work/app', '/Work/App/a.rs')).toBeNull()
+  expect(repoPath('/work/app', '/work/app\\a.rs')).toBeNull()
+})
+
 test('should draw a file plain when nothing changed', () => {
   expect(rowLook(file('a.rs', 'clean'), NO_MARKS)).toEqual({ glyph: '  ', style: {}, badge: '' })
 })
